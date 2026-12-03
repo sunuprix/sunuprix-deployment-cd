@@ -22,21 +22,26 @@ spec:
     spec:
       containers:
         - name: frontend
-          image: nginx:1.27          # IMAGE DE TEST. A remplacer par DOCKERHUB_USER/sunuprix-frontend:TAG
+          image: dijachou/sunuprix-frontend:latest
           ports:
-            - containerPort: 80      # A CONFIRMER
+            - containerPort: 80
+          env:
+            - name: BACKEND_URL
+              value: "http://backend:8000"
           readinessProbe:
             httpGet:
-              path: /
+              path: /healthz
               port: 80
             initialDelaySeconds: 5
             periodSeconds: 5
+            timeoutSeconds: 5
           livenessProbe:
             httpGet:
-              path: /
+              path: /healthz
               port: 80
             initialDelaySeconds: 15
             periodSeconds: 10
+            timeoutSeconds: 5
           resources:
             requests:
               memory: "32Mi"

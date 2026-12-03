@@ -22,9 +22,9 @@ spec:
     spec:
       containers:
         - name: backend
-          image: DOCKERHUB_USER/sunuprix-backend:TAG   # A CONFIRMER
+          image: dijachou/sunuprix-backend:latest
           ports:
-            - containerPort: 8000                      # A CONFIRMER
+            - containerPort: 8000
           env:
             - name: POSTGRES_USER
               valueFrom:
@@ -51,25 +51,30 @@ spec:
                 secretKeyRef:
                   name: sunuprix-secrets
                   key: POSTGRES_PASSWORD
-            - name: DATABASE_URL                       # A CONFIRMER (nom et format)
-              value: "postgresql://$(POSTGRES_USER):$(POSTGRES_PASSWORD)@$(POSTGRES_HOST):$(POSTGRES_PORT)/$(POSTGRES_DB)"
-            - name: JWT_SECRET                         # A CONFIRMER (nom)
+            - name: DATABASE_URL
+              value: "postgresql+psycopg://$(POSTGRES_USER):$(POSTGRES_PASSWORD)@$(POSTGRES_HOST):$(POSTGRES_PORT)/$(POSTGRES_DB)"
+            - name: JWT_SECRET
               valueFrom:
                 secretKeyRef:
                   name: sunuprix-secrets
                   key: JWT_SECRET
+            - name: UPLOAD_DIR
+              value: "/tmp/uploads"
           readinessProbe:
             httpGet:
               path: /health
               port: 8000
             initialDelaySeconds: 10
             periodSeconds: 5
+            timeoutSeconds: 5
           livenessProbe:
             httpGet:
               path: /health
               port: 8000
             initialDelaySeconds: 30
             periodSeconds: 10
+            timeoutSeconds: 5
+            failureThreshold: 6
           resources:
             requests:
               memory: "128Mi"
