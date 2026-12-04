@@ -3,7 +3,7 @@ name: CD - Deploiement Kubernetes
 on:
   pull_request:
   push:
-    branches: [main]
+    branches: [main, feat/k8s-manifests]   # TEMPORAIRE : a retirer avant la fusion
   workflow_dispatch:
     inputs:
       backend_tag:
