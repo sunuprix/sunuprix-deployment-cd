@@ -1,12 +1,79 @@
-name: CD
+name: CD - Deploiement Kubernetes
+
 on:
-  workflow_dispatch:
+  pull_request:
   push:
     branches: [main]
-  pull_request:
+  workflow_dispatch:
+    inputs:
+      backend_tag:
+        description: "Tag de l'image backend (7 caracteres du commit). Vide = tag du manifest"
+        required: false
+        default: ""
+      frontend_tag:
+        description: "Tag de l'image frontend (7 caracteres du commit). Vide = tag du manifest"
+        required: false
+        default: ""
+
+concurrency:
+  group: deploy-sunuprix
+  cancel-in-progress: false
+
 jobs:
   validate:
+    if: github.event_name == 'pull_request'
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
-      - run: echo "Pipeline CD a completer"
+      - name: Verifier la syntaxe des manifests
+        run: |
+          pip install pyyaml
+          python - <<'EOF'
+          import glob, yaml
+          for f in sorted(glob.glob('k8s/**/*.yaml', recursive=True)):
+              list(yaml.safe_load_all(open(f, encoding='utf-8')))
+              print('OK', f)
+          EOF
+
+  deploy:
+    if: github.event_name != 'pull_request'
+    runs-on: self-hosted
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Verifier le cluster
+        run: kubectl get nodes
+
+      - name: Appliquer le namespace
+        run: kubectl apply -f k8s/namespace.yaml
+
+      - name: Appliquer les manifests
+        run: kubectl apply -f k8s/
+
+      - name: Mettre a jour l'image backend
+        if: ${{ inputs.backend_tag != '' }}
+        run: kubectl set image deployment/backend backend=dijachou/sunuprix-backend:${{ inputs.backend_tag }} -n sunuprix
+
+      - name: Mettre a jour l'image frontend
+        if: ${{ inputs.frontend_tag != '' }}
+        run: kubectl set image deployment/frontend frontend=dijachou/sunuprix-frontend:${{ inputs.frontend_tag }} -n sunuprix
+
+      - name: Attendre PostgreSQL
+        run: kubectl rollout status deployment/postgres -n sunuprix --timeout=300s
+
+      - name: Attendre le backend
+        run: kubectl rollout status deployment/backend -n sunuprix --timeout=300s
+
+      - name: Attendre le frontend
+        run: kubectl rollout status deployment/frontend -n sunuprix --timeout=300s
+
+      - name: Health check backend
+        run: |
+          kubectl exec deploy/backend -n sunuprix -- python -c "import urllib.request; print(urllib.request.urlopen('http://127.0.0.1:8000/health', timeout=5).read())"
+
+      - name: Health check frontend
+        run: |
+          kubectl exec deploy/frontend -n sunuprix -- wget -qO- http://127.0.0.1:80/healthz
+
+      - name: Resume du deploiement
+        run: kubectl get pods,svc,pvc -n sunuprix
