@@ -22,7 +22,7 @@ spec:
     spec:
       containers:
         - name: backend
-          image: dijachou/sunuprix-backend:latest
+          image: dijachou/sunuprix-backend:30528f6
           ports:
             - containerPort: 8000
           env:
