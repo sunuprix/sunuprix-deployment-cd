@@ -15,9 +15,9 @@ on:
         required: false
         default: ""
   # Signal envoye par la CI apres la publication d'une image
-  # client_payload attendu : { "image": "backend" | "frontend", "image_tag": "<7 caracteres>" }
+  # client_payload attendu : { "service": "backend" | "frontend", "tag": "<7 caracteres>" }
   repository_dispatch:
-    types: [deploy]
+    types: [image-published]
 
 concurrency:
   group: deploy-sunuprix
@@ -51,8 +51,8 @@ jobs:
       - name: Valider le signal de la CI
         if: github.event_name == 'repository_dispatch'
         env:
-          IMAGE: ${{ github.event.client_payload.image }}
-          IMAGE_TAG: ${{ github.event.client_payload.image_tag }}
+          IMAGE: ${{ github.event.client_payload.service }}
+          IMAGE_TAG: ${{ github.event.client_payload.tag }}
         run: |
           if (@('backend','frontend') -notcontains $env:IMAGE) { Write-Error "Valeur image invalide"; exit 1 }
           if ($env:IMAGE_TAG -notmatch '^[0-9a-f]{7}$') { Write-Error "Valeur image_tag invalide"; exit 1 }
@@ -77,8 +77,8 @@ jobs:
       - name: Mettre a jour l'image (signal de la CI)
         if: github.event_name == 'repository_dispatch'
         env:
-          IMAGE: ${{ github.event.client_payload.image }}
-          IMAGE_TAG: ${{ github.event.client_payload.image_tag }}
+          IMAGE: ${{ github.event.client_payload.service }}
+          IMAGE_TAG: ${{ github.event.client_payload.tag }}
         run: kubectl set image "deployment/$env:IMAGE" "$env:IMAGE=dijachou/sunuprix-${env:IMAGE}:$env:IMAGE_TAG" -n sunuprix
 
       - name: Mettre a jour l'image backend (lancement manuel)
