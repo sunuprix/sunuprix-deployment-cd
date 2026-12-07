@@ -14,6 +14,10 @@ on:
         description: "Tag de l'image frontend (7 caracteres du commit). Vide = tag du manifest"
         required: false
         default: ""
+  # Signal envoye par la CI apres la publication d'une image
+  # client_payload attendu : { "image": "backend" | "frontend", "image_tag": "<7 caracteres>" }
+  repository_dispatch:
+    types: [deploy]
 
 concurrency:
   group: deploy-sunuprix
@@ -41,22 +45,50 @@ jobs:
     steps:
       - uses: actions/checkout@v4
 
+      # Le signal vient d'un autre depot : on valide strictement ses valeurs
+      # avant de les utiliser (aucune autre valeur que backend ou frontend,
+      # et un tag de exactement 7 caracteres hexadecimaux).
+      - name: Valider le signal de la CI
+        if: github.event_name == 'repository_dispatch'
+        env:
+          IMAGE: ${{ github.event.client_payload.image }}
+          IMAGE_TAG: ${{ github.event.client_payload.image_tag }}
+        run: |
+          if (@('backend','frontend') -notcontains $env:IMAGE) { Write-Error "Valeur image invalide"; exit 1 }
+          if ($env:IMAGE_TAG -notmatch '^[0-9a-f]{7}$') { Write-Error "Valeur image_tag invalide"; exit 1 }
+          Write-Host "Signal recu : image=$env:IMAGE tag=$env:IMAGE_TAG"
+
       - name: Verifier le cluster
         run: kubectl get nodes
 
+      # Sur un signal de la CI, on ne rejoue pas "kubectl apply -f k8s/" :
+      # cela remettrait l'autre service au tag ecrit dans les manifests.
       - name: Appliquer le namespace
+        if: github.event_name != 'repository_dispatch'
         run: kubectl apply -f k8s/namespace.yaml
 
       - name: Appliquer les manifests
+        if: github.event_name != 'repository_dispatch'
         run: kubectl apply -f k8s/
 
-      - name: Mettre a jour l'image backend
-        if: ${{ inputs.backend_tag != '' }}
-        run: kubectl set image deployment/backend backend=dijachou/sunuprix-backend:${{ inputs.backend_tag }} -n sunuprix
+      - name: Mettre a jour l'image (signal de la CI)
+        if: github.event_name == 'repository_dispatch'
+        env:
+          IMAGE: ${{ github.event.client_payload.image }}
+          IMAGE_TAG: ${{ github.event.client_payload.image_tag }}
+        run: kubectl set image "deployment/$env:IMAGE" "$env:IMAGE=dijachou/sunuprix-${env:IMAGE}:$env:IMAGE_TAG" -n sunuprix
 
-      - name: Mettre a jour l'image frontend
-        if: ${{ inputs.frontend_tag != '' }}
-        run: kubectl set image deployment/frontend frontend=dijachou/sunuprix-frontend:${{ inputs.frontend_tag }} -n sunuprix
+      - name: Mettre a jour l'image backend (lancement manuel)
+        if: github.event_name == 'workflow_dispatch' && inputs.backend_tag != ''
+        env:
+          BACKEND_TAG: ${{ inputs.backend_tag }}
+        run: kubectl set image deployment/backend "backend=dijachou/sunuprix-backend:$env:BACKEND_TAG" -n sunuprix
+
+      - name: Mettre a jour l'image frontend (lancement manuel)
+        if: github.event_name == 'workflow_dispatch' && inputs.frontend_tag != ''
+        env:
+          FRONTEND_TAG: ${{ inputs.frontend_tag }}
+        run: kubectl set image deployment/frontend "frontend=dijachou/sunuprix-frontend:$env:FRONTEND_TAG" -n sunuprix
 
       - name: Attendre PostgreSQL
         run: kubectl rollout status deployment/postgres -n sunuprix --timeout=300s
