@@ -61,14 +61,17 @@ jobs:
       - name: Verifier le cluster
         run: kubectl get nodes
 
-      # Sur un signal de la CI, on ne rejoue pas "kubectl apply -f k8s/" :
-      # cela remettrait l'autre service au tag ecrit dans les manifests.
+      # On applique les manifests seulement sur un push vers main ou un lancement
+      # manuel SANS tag. Quand un tag est fourni (lancement manuel ou signal de la
+      # CI), on change uniquement l'image : sinon "kubectl apply" remettrait
+      # d'abord le tag ecrit dans les manifests, ce qui declencherait un
+      # deploiement inutile avant le vrai changement de version.
       - name: Appliquer le namespace
-        if: github.event_name != 'repository_dispatch'
+        if: github.event_name == 'push' || (github.event_name == 'workflow_dispatch' && inputs.backend_tag == '' && inputs.frontend_tag == '')
         run: kubectl apply -f k8s/namespace.yaml
 
       - name: Appliquer les manifests
-        if: github.event_name != 'repository_dispatch'
+        if: github.event_name == 'push' || (github.event_name == 'workflow_dispatch' && inputs.backend_tag == '' && inputs.frontend_tag == '')
         run: kubectl apply -f k8s/
 
       - name: Mettre a jour l'image (signal de la CI)
