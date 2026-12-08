@@ -234,3 +234,24 @@ Dans une autre fenêtre, lancer le workflow avec un nouveau `backend_tag` (ou ex
 
 - Backend et intégration continue : dépôt `backend-ci`
 - Frontend et intégration continue : dépôt `frontend-ci`
+
+## CI/CD : GitHub Actions
+
+**Pourquoi GitHub Actions ?** Un seul outil pour les trois dépôts, intégré à GitHub (aucun serveur à maintenir, contrairement à Jenkins), pipelines versionnés dans chaque dépôt, secrets chiffrés, et compatible avec un runner auto-hébergé pour déployer sur notre cluster local.
+
+**Pipeline de ce dépôt** (`.github/workflows/ci.yml`) :
+1. Récupération du code
+2. Installation des dépendances
+3. Exécution des tests
+4. Build de l'image Docker
+5. Push sur Docker Hub (tag = 7 premiers caractères du commit, plus `latest`), sur `main` uniquement
+6. Envoi d'un signal `repository_dispatch` (`image-published`) au dépôt `sunuprix-deployment-cd`, qui déclenche le déploiement
+
+## Liens du projet
+- Backend : https://github.com/sunuprix/sunuprix-backend-ci
+- Frontend : https://github.com/sunuprix/sunuprix-frontend-ci
+- Déploiement : https://github.com/sunuprix/sunuprix-deployment-cd
+- Image backend : https://hub.docker.com/r/dijachou/sunuprix-backend
+- Image frontend : https://hub.docker.com/r/dijachou/sunuprix-frontend
+- Tableau Trello : https://trello.com/b/EIsQVfoG/sunuprix-projet-devops-l3-big-data
+
