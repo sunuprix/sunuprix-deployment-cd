@@ -132,7 +132,11 @@ postgres-74b58c8784-bswjg   1/1     Running     0          14s
 seed-demo-h8mf2             0/1     Completed   0          55m
 ```
 
-## Pipeline de déploiement continu
+## CI/CD : GitHub Actions
+
+**Pourquoi GitHub Actions ?** Un seul outil pour les trois dépôts, intégré à GitHub (aucun serveur à maintenir, contrairement à Jenkins), pipelines versionnés dans chaque dépôt, secrets chiffrés, et compatible avec un runner auto-hébergé pour déployer sur notre cluster local.
+
+### Pipeline de déploiement continu
 
 Le workflow `.github/workflows/cd.yml` se déclenche sur :
 
@@ -141,17 +145,19 @@ Le workflow `.github/workflows/cd.yml` se déclenche sur :
 | Pull request | `validate` : vérifie la syntaxe YAML de tous les manifests | Serveurs GitHub |
 | Push sur `main` | `deploy` | Runner auto-hébergé |
 | Lancement manuel (`workflow_dispatch`) | `deploy`, avec `backend_tag` et `frontend_tag` facultatifs | Runner auto-hébergé |
+| Signal `repository_dispatch` (`image-published`) envoyé par la CI | `deploy` : met à jour l'image concernée | Runner auto-hébergé |
 
 Le job `deploy` ne s'exécute **jamais sur une pull request** : un runner auto-hébergé exécute du code sur la machine qui l'héberge, et une pull request peut venir d'un fork.
 
 Étapes du job `deploy` :
 
-1. Vérifier le cluster (`kubectl get nodes`)
-2. Appliquer le namespace puis `k8s/`
-3. Si un tag est fourni, mettre à jour l'image avec `kubectl set image` (déclenche un rolling update)
-4. Attendre le déploiement de PostgreSQL, du backend et du frontend (`kubectl rollout status`, timeout 300 s)
-5. Tester la santé du backend et du frontend
-6. Afficher l'état final des pods, Services et volumes
+1. Valider le signal reçu de la CI (`repository_dispatch`) : service parmi `backend` ou `frontend`, tag de 7 caractères hexadécimaux
+2. Vérifier le cluster (`kubectl get nodes`)
+3. Appliquer le namespace puis `k8s/` (push sur `main` ou lancement manuel sans tag)
+4. Si un tag est fourni (signal ou lancement manuel), mettre à jour l'image avec `kubectl set image` : rolling update
+5. Attendre le déploiement de PostgreSQL, du backend et du frontend (`kubectl rollout status`, timeout 300 s)
+6. Tester la santé du backend et du frontend
+7. Afficher l'état final des pods, Services et volumes
 
 Les tests de santé s'exécutent depuis l'intérieur du cluster :
 
@@ -162,9 +168,20 @@ kubectl exec deploy/frontend -n sunuprix -- wget -qO- http://127.0.0.1:80/health
 
 Réponses attendues : `{"status":"ok","service":"sunuprix-backend"}` pour le backend et `ok` pour le frontend. Si l'un des tests échoue, le workflow devient rouge.
 
+### Liaison avec les CI
+
+Après avoir publié une image sur Docker Hub, la CI du backend ou du frontend envoie un signal à ce dépôt :
+
+```
+POST /repos/sunuprix/sunuprix-deployment-cd/dispatches
+{"event_type":"image-published","client_payload":{"service":"backend","tag":"0e3daf6"}}
+```
+
+L'authentification utilise un jeton GitHub à portée limitée (ce dépôt uniquement), stocké comme secret `DEPLOY_DISPATCH_TOKEN` dans les deux dépôts de CI. Le signal vient d'un autre dépôt : le workflow le valide strictement avant de l'utiliser.
+
 ### Lancer un déploiement avec des tags précis
 
-Onglet **Actions**, workflow **CD**, **Run workflow**, puis renseigner `backend_tag` et/ou `frontend_tag` (les 7 premiers caractères du commit, visibles dans l'onglet Tags de chaque image sur Docker Hub). Laisser vide conserve les tags des manifests.
+Onglet **Actions**, workflow **CD - Deploiement Kubernetes**, **Run workflow**, puis renseigner `backend_tag` et/ou `frontend_tag` (les 7 premiers caractères du commit, visibles dans l'onglet Tags de chaque image sur Docker Hub). Laisser vide conserve les tags des manifests.
 
 ### Runner auto-hébergé
 
@@ -207,7 +224,7 @@ kubectl get pods -n sunuprix -w
 
 Dans une autre fenêtre, lancer le workflow avec un nouveau `backend_tag` (ou exécuter `kubectl set image deployment/backend backend=dijachou/sunuprix-backend:TAG -n sunuprix`). Les pods sont remplacés un par un, sans interruption de service.
 
-> À compléter avec les tags utilisés et le résultat observé.
+Exemple observé : passage du backend de `382fe00` à `30528f6`. Chaque nouveau pod devient `1/1 Running` avant que l'ancien passe en `Terminating` : il reste toujours au moins un backend prêt. Le retour arrière est possible avec `kubectl rollout undo deployment/backend -n sunuprix`.
 
 ## Problèmes rencontrés
 
@@ -215,43 +232,29 @@ Dans une autre fenêtre, lancer le workflow avec un nouveau `backend_tag` (ou ex
 
 **2. Backend en `CrashLoopBackOff` : `password authentication failed`.** PostgreSQL ne lit `POSTGRES_PASSWORD` qu'à la première initialisation du volume : le Secret avait été recréé avec une autre valeur alors que le volume existait déjà. Un test `psql -h 127.0.0.1` répondait pourtant `1 row`, car les connexions locales de l'image sont de confiance ; seul un test via le Service (`-h postgres`) reproduisait l'erreur. Correction : recréer le Secret (valeurs alphanumériques), supprimer le Deployment `postgres` et le PVC, réappliquer les manifests, puis redémarrer le backend. Leçon : ne jamais changer le Secret sans repartir d'un volume neuf.
 
+**3. Signal CI → CD sans effet.** Le CD attendait un événement `deploy` avec les champs `image` et `image_tag`, alors que les CI envoyaient `image-published` avec `service` et `tag` : aucun déploiement ne démarrait. Corrigé en alignant le workflow sur le format des CI.
+
 ## Limites connues
 
 - **Base de données à un seul réplica** : pas de haute disponibilité ni de sauvegarde automatique.
 - **Cluster local** : le déploiement dépend d'une machine allumée avec Docker, minikube et le runner actifs ; pas d'URL publique.
-- **Photos envoyées par les utilisateurs** : écrites dans `/tmp/uploads`, un stockage éphémère perdu à chaque redémarrage du pod.
+- **Photos envoyées par les utilisateurs** : écrites dans `/tmp/uploads`, un stockage éphémère perdu à chaque redémarrage du pod et non partagé entre les réplicas.
 - **Secret créé à la main** sur le cluster : il n'est pas géré par le pipeline.
 - **Pas de supervision** ni de journaux centralisés, seulement les sondes de santé (perspective : Prometheus et Grafana).
-- **Tag `latest`** : un tag identique ne déclenche pas de redéploiement ; les tags de 7 caractères sont à fixer pour la version finale.
+- **Dérive entre manifests et cluster** : après un déploiement par signal ou par tag, le cluster peut tourner avec un tag différent de celui écrit dans les manifests, car la CI ne met pas le dépôt à jour (perspective : approche GitOps).
 
 ## Sécurité
 
 - Aucun mot de passe ni clé n'est dans le dépôt : seul `k8s/secret.yaml.example` est suivi, avec des valeurs fictives.
 - Le job `deploy` ne tourne jamais sur une pull request.
-- Le jeton d'enregistrement du runner ne doit jamais être partagé ni commité.
-
-## Dépôts liés
-
-- Backend et intégration continue : dépôt `backend-ci`
-- Frontend et intégration continue : dépôt `frontend-ci`
-
-## CI/CD : GitHub Actions
-
-**Pourquoi GitHub Actions ?** Un seul outil pour les trois dépôts, intégré à GitHub (aucun serveur à maintenir, contrairement à Jenkins), pipelines versionnés dans chaque dépôt, secrets chiffrés, et compatible avec un runner auto-hébergé pour déployer sur notre cluster local.
-
-**Pipeline de ce dépôt** (`.github/workflows/ci.yml`) :
-1. Récupération du code
-2. Installation des dépendances
-3. Exécution des tests
-4. Build de l'image Docker
-5. Push sur Docker Hub (tag = 7 premiers caractères du commit, plus `latest`), sur `main` uniquement
-6. Envoi d'un signal `repository_dispatch` (`image-published`) au dépôt `sunuprix-deployment-cd`, qui déclenche le déploiement
+- Le signal reçu de la CI est validé strictement (liste fermée de services, tag de 7 caractères hexadécimaux) et passe par des variables d'environnement, jamais directement dans une commande.
+- Le jeton de liaison a une portée limitée à ce dépôt ; le jeton d'enregistrement du runner ne doit jamais être partagé ni commité.
 
 ## Liens du projet
+
 - Backend : https://github.com/sunuprix/sunuprix-backend-ci
 - Frontend : https://github.com/sunuprix/sunuprix-frontend-ci
 - Déploiement : https://github.com/sunuprix/sunuprix-deployment-cd
 - Image backend : https://hub.docker.com/r/dijachou/sunuprix-backend
 - Image frontend : https://hub.docker.com/r/dijachou/sunuprix-frontend
 - Tableau Trello : https://trello.com/b/EIsQVfoG/sunuprix-projet-devops-l3-big-data
-
